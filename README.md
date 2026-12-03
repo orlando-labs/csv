@@ -1,14 +1,17 @@
 # CSV для Sputnik
 
-Самостоятельный пакет чтения CSV/TSV/DSV. Sputnik 1.1.3+, C++17 и iconv
-(системная библиотека на macOS, встроенная в glibc на Linux).
+Самостоятельный пакет чтения CSV/TSV/DSV. Sputnik 1.1.3+.
+Готовые native-варианты: macOS 26+ arm64 и Linux x86-64 glibc 2.36+.
+Сборка исходного варианта требует C++17 и системной iconv.
 Python не требуется для сборки, работы и тестов.
 
 Установка unscoped пакета из публичного реестра:
 
 ```sh
-sputnik pkg install csv --version 0.1.0 --allow-native --build-from-source
+sputnik pkg install csv --version 0.1.0 --allow-native
 ```
+
+Для сборки исходного варианта добавьте `--build-from-source`.
 
 Точная зависимость приложения:
 
