@@ -1,0 +1,1 @@
+{"schema":"sputnik.build.v1","name":"csv.bench_prepare","root":"csv.bench_prepare","modules":[{"name":"csv.bench_prepare","path":"prepare.s"}]}

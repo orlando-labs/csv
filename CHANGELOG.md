@@ -1,0 +1,11 @@
+# Changelog
+
+## 0.1.0 — 2026-12-03
+
+- Eager, streaming, batched and incremental CSV/TSV/DSV readers.
+- Unicode delimiters, quoting, escaping, BOM and iconv encodings.
+- Headers, projection, converters, nulls, ragged-row and resource policies.
+- Bounded memory and immediate stop with ordinary independent arrays/maps.
+- Sputnik 1.1.3 batch ABI and VM callback/string optimizations.
+- 900 Python csv oracle cases plus encoding, callback and lifecycle regressions.
+- Reproducible Python/VM/full-native benchmark on repeated and unique values.

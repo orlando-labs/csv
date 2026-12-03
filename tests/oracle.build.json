@@ -1,0 +1,1 @@
+{"schema":"sputnik.build.v1","name":"csv.oracle_test","root":"csv.oracle_test","dependencies":{"csv":{"path":".."}},"modules":[{"name":"csv.oracle_test","path":"oracle.s"}]}

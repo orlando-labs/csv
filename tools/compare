@@ -1,0 +1,31 @@
+#!/bin/sh
+# Optional external comparison. Python is used only as the reference/tool host.
+set -eu
+unset CSV_PROFILE CSV_SCALAR_ABI
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+sputnik=${SPUTNIK_BIN:-$root/../sputnik-lang/build/sputnik}
+reference=${CSV_PYTHON:-python3}
+./tools/test
+"$sputnik" run bench/prepare.build.json --grant fs.write > build/prepare.log 2>&1
+for dataset in repeated unique; do
+  input=build/bench.csv
+  score=18
+  prefix=bench
+  if [ "$dataset" = unique ]; then
+    input=build/bench-unique.csv
+    score=28
+    prefix=bench-unique
+  fi
+for process in 1 2 3; do
+  for mode in eager stream batches parser eager_fields stream_fields headers; do
+    "$sputnik" run tests/sputnik.build.json --grant ffi --grant fs.read --grant fs.write -- --mode "$mode" --input "$input" --field-score "$score" > "build/$prefix-vm-$mode-$process.log" 2>&1
+    ./build/native/csv.tests --mode "$mode" --input "$input" --field-score "$score" > "build/$prefix-native-$mode-$process.log" 2>&1
+  done
+  for mode in eager stream eager_fields stream_fields headers; do
+    "$reference" bench/reference.py --mode "$mode" --input "$input" --field-score "$score" > "build/$prefix-python-$mode-$process.log"
+  done
+done
+done
+"$reference" bench/memory.py
+"$reference" bench/report.py

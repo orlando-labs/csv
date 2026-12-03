@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+sputnik=${SPUTNIK_BIN:-$root/../sputnik-lang/build/sputnik}
+mkdir -p build
+"$sputnik" run bench/prepare.build.json --grant fs.write > build/prepare.log 2>&1
+for mode in eager stream batches parser eager_fields stream_fields headers; do
+  "$sputnik" run tests/sputnik.build.json --grant ffi --grant fs.read --grant fs.write -- --mode "$mode" > "build/bench-vm-$mode.log" 2>&1
+  ./build/native/csv.tests --mode "$mode" > "build/bench-native-$mode.log" 2>&1
+  cat "build/bench-vm-$mode.log" "build/bench-native-$mode.log"
+done
