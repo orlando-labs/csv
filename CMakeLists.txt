@@ -4,6 +4,7 @@ set(SPUTNIK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../sputnik-lang" CACHE PATH "Sputn
 find_package(Iconv REQUIRED)
 add_library(csv_native SHARED native/csv.cpp)
 target_compile_features(csv_native PRIVATE cxx_std_17)
+target_compile_definitions(csv_native PRIVATE SPUTNIK_CSV_PREBUILT)
 target_include_directories(csv_native PRIVATE "${SPUTNIK_ROOT}")
 target_link_libraries(csv_native PRIVATE Iconv::Iconv)
 if(APPLE)

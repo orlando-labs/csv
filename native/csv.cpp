@@ -463,4 +463,7 @@ SputnikStatus csv_feed(SputnikCtx*cx,SputnikValue self,const SputnikValue*a,size
   if(value.profile)value.marshal_ns+=std::chrono::duration_cast<std::chrono::nanoseconds>(Parser::Clock::now()-start).count();
 });}
 const char *csv_sputnik_language_version(void){return SPUTNIK_VERSION;}
+#ifdef SPUTNIK_CSV_PREBUILT
+const char *sputnik_language_version(void) { return SPUTNIK_VERSION; }
+#endif
 }
