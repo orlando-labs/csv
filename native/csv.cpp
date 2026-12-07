@@ -60,13 +60,17 @@ struct Parser {
   bool double_quote, quoting, initial_space, strict, normalize, strip;
   size_t field_limit, record_limit, column_limit;
   iconv_t codec = (iconv_t)-1;
-  std::string undecoded, field;
+  std::string undecoded, text;
   std::string structural;
   std::array<unsigned char,256> structural_bytes{};
   bool ascii_tokens=false;
   char delim_byte=0,quote_byte=0,escape_byte=0,comment_byte=0;
-  std::vector<std::string> row;
-  std::vector<std::string> ready_fields;
+  // Offsets stay valid while a field grows or a record crosses feed calls.
+  // Only completed records are passed to the ABI.
+  std::vector<size_t> field_ends;
+#ifdef SPUTNIK_STR_TABLE_ABI_VERSION
+  std::vector<SputnikStrView> views;
+#endif
   std::vector<size_t> ready_ends;
   enum State { Start, Bare, Quoted, Closed } state=Start;
   bool initialized=false, finished=false, escaped=false, pending_cr=false, commented=false, touched=false, utf8=false;
@@ -93,20 +97,49 @@ struct Parser {
     if(profile)std::fprintf(stderr,"CSV_PROFILE bytes=%zu rows=%zu fields=%zu parse_ms=%.3f marshal_ms=%.3f decode_ms=%.3f row_grows=%zu\n",profile_bytes,profile_rows,profile_fields,parse_ns/1e6,marshal_ns/1e6,decode_ns/1e6,profile_row_grows);
   }
   [[noreturn]] void fail(const std::string &message) { throw Error("ValueError","CSV record "+std::to_string(record)+", line "+std::to_string(line)+": "+message); }
-  void append(std::string_view s) { if (s.size()>field_limit-field.size()) fail("field byte limit exceeded"); field.append(s); }
+  size_t ready_count() const { return ready_ends.empty() ? 0 : ready_ends.back(); }
+  size_t field_start() const { return field_ends.empty() ? 0 : field_ends.back(); }
+  size_t field_size() const { return text.size() - field_start(); }
+  size_t columns() const { return field_ends.size() - ready_count(); }
+
+  void append(std::string_view bytes) {
+    if (bytes.size() > field_limit - field_size()) fail("field byte limit exceeded");
+    text.append(bytes);
+  }
   void column() {
-    if(row.size()>=column_limit) fail("column limit exceeded");
-    if(strip) { const auto first=field.find_first_not_of(" \t\r\n\v\f"); if(first==std::string::npos)field.clear();else field=field.substr(first,field.find_last_not_of(" \t\r\n\v\f")-first+1); }
-    if(profile&&row.size()==row.capacity())++profile_row_grows;
-    row.push_back(std::move(field));field.clear();state=Start;
+    if (columns() >= column_limit) fail("column limit exceeded");
+    if (strip) {
+      const auto start = field_start();
+      const auto field = std::string_view(text).substr(start);
+      const char *spaces = " \t\r\n\v\f";
+      const auto first = field.find_first_not_of(spaces);
+      if (first == std::string_view::npos) text.resize(start);
+      else {
+        text.resize(start + field.find_last_not_of(spaces) + 1);
+        text.erase(start, first);
+      }
+    }
+    if (profile && field_ends.size() == field_ends.capacity()) ++profile_row_grows;
+    field_ends.push_back(text.size());
+    state = Start;
   }
   void end_record() {
-    if(!commented) {
-      if(touched||!row.empty()||!field.empty())column();
-      for(auto &value:row)ready_fields.push_back(std::move(value));
-      ready_ends.push_back(ready_fields.size());
+    if (!commented) {
+      if (touched || columns() || field_size()) column();
+      ready_ends.push_back(field_ends.size());
     }
-    row.clear();field.clear();state=Start;escaped=false;commented=false;touched=false;record_bytes=0;++record;
+    state=Start;escaped=false;commented=false;touched=false;record_bytes=0;++record;
+  }
+
+  void release_records() {
+    const auto count = ready_count();
+    if (count) {
+      const auto bytes = field_ends[count-1];
+      text.erase(0, bytes);
+      field_ends.erase(field_ends.begin(), field_ends.begin()+count);
+      for (auto &end : field_ends) end -= bytes;
+    }
+    ready_ends.clear();
   }
   void newline_event(std::string_view e) {
     const bool terminator = newline=="auto" || newline==e;
@@ -141,14 +174,14 @@ struct Parser {
       append(c);state=Bare;return;
     }
     if(state==Start&&initial_space&&c==" ")return;
-    if(state==Start&&row.empty()&&!touched&&!comment.empty()&&c==comment){commented=true;return;}
+    if(state==Start&&columns()==0&&!touched&&!comment.empty()&&c==comment){commented=true;return;}
     if(c==delimiter){column();touched=true;return;}
     if(state==Start&&quoting&&c==quote){state=Quoted;touched=true;return;}
     append(c);state=Bare;touched=true;
   }
   void append_byte(char c) {
-    if(field.size()==field_limit)fail("field byte limit exceeded");
-    field.push_back(c);
+    if(field_size()==field_limit)fail("field byte limit exceeded");
+    text.push_back(c);
   }
   void token_byte(char c) {
     if(commented)return;
@@ -162,12 +195,19 @@ struct Parser {
       append_byte(c);state=Bare;return;
     }
     if(state==Start&&initial_space&&c==' ')return;
-    if(state==Start&&row.empty()&&!touched&&comment_byte&&c==comment_byte){commented=true;return;}
+    if(state==Start&&columns()==0&&!touched&&comment_byte&&c==comment_byte){commented=true;return;}
     if(c==delim_byte){column();touched=true;return;}
     if(state==Start&&quoting&&c==quote_byte){state=Quoted;touched=true;return;}
     append_byte(c);state=Bare;touched=true;
   }
   void decoded_ascii(SputnikCtx *cx, std::string_view data) {
+    // When the entire chunk fits the remaining limits, an unquoted
+    // delimiter-terminated span needs neither token processing nor another
+    // round of per-column checks. Partial, escaped and stripped fields
+    // continue through the same state machine as before.
+    const bool simple = !strip && !initial_space && !comment_byte && !escape_byte &&
+        data.size() < field_limit && data.size() < record_limit - record_bytes &&
+        data.size() < column_limit - columns();
     size_t i=0;
     while(i<data.size()) {
       if((i&65535)==0)check(!sputnik_task_cancelled(cx),"IOError","CSV reading cancelled");
@@ -177,9 +217,31 @@ struct Parser {
         if(c=='\n'){++i;newline_event("\r\n");continue;}
         newline_event("\r");
       }
+      if (simple && state == Start && !escaped && !commented) {
+        auto end = i;
+        while (end < data.size() && !structural_bytes[static_cast<unsigned char>(data[end])])
+          ++end;
+        if (end < data.size() && data[end] == delim_byte) {
+          text.append(data.data() + i, end - i);
+          record_bytes += end - i + 1;
+          field_ends.push_back(text.size());
+          touched = true;
+          i = end + 1;
+          continue;
+        }
+        if (end > i) {
+          text.append(data.data() + i, end - i);
+          record_bytes += end - i;
+          touched = true;
+          state = Bare;
+          i = end;
+          if (i == data.size()) break;
+          c = data[i];
+        }
+      }
       if(!escaped&&!commented) {
         if(state==Start&&!structural_bytes[static_cast<unsigned char>(c)]&&
-           !(initial_space&&c==' ')&&!(comment_byte&&row.empty()&&!touched&&c==comment_byte))state=Bare;
+           !(initial_space&&c==' ')&&!(comment_byte&&columns()==0&&!touched&&c==comment_byte))state=Bare;
         if(state==Bare||state==Quoted) {
           auto stop=i;
           while(stop<data.size()&&!structural_bytes[static_cast<unsigned char>(data[stop])])++stop;
@@ -332,7 +394,7 @@ struct Parser {
       if(pending_cr){pending_cr=false;newline_event("\r");}
       if(escaped){if(strict)fail("escape at end of input");append(escape);escaped=false;}
       if(state==Quoted&&strict)fail("unterminated quoted field");
-      if(touched||!row.empty()||!field.empty()||commented)end_record();
+      if(touched||columns()||field_size()||commented)end_record();
       finished=true;
     }
   }
@@ -366,13 +428,20 @@ SputnikStatus csv_feed(SputnikCtx*cx,SputnikValue self,const SputnikValue*a,size
   auto start=value.profile?Parser::Clock::now():Parser::Clock::time_point{};
   value.feed(cx,{reinterpret_cast<const char*>(p),size},boolean(cx,a[1]));
   if(value.profile){value.parse_ns+=std::chrono::duration_cast<std::chrono::nanoseconds>(Parser::Clock::now()-start).count();value.profile_bytes+=size;start=Parser::Clock::now();}
-  const auto row_count=value.ready_ends.size(),field_count=value.ready_fields.size();
+  const auto row_count=value.ready_ends.size(),field_count=value.ready_count();
   bool bulk=false;
 #ifdef SPUTNIK_STR_TABLE_ABI_VERSION
   if(sputnik_make_str_table&&!value.scalar_abi) {
-    std::vector<SputnikStrView> fields;fields.reserve(field_count);
-    for(auto &field:value.ready_fields)fields.push_back({field.data(),field.size()});
-    *out=sputnik_make_str_table(cx,fields.data(),fields.size(),value.ready_ends.data(),row_count);
+    value.views.clear();
+    value.views.reserve(field_count);
+    size_t previous = 0;
+    for (size_t i = 0; i < field_count; ++i) {
+      const auto end = value.field_ends[i];
+      value.views.push_back({value.text.data()+previous, end-previous});
+      previous = end;
+    }
+    *out=sputnik_make_str_table(cx,value.views.data(),field_count,value.ready_ends.data(),row_count);
+    value.views.clear();
     bulk=true;
   }
 #endif
@@ -381,13 +450,16 @@ SputnikStatus csv_feed(SputnikCtx*cx,SputnikValue self,const SputnikValue*a,size
   size_t first=0;
   for(auto end:value.ready_ends){
     fields.clear();fields.reserve(end-first);
-    for(size_t i=first;i<end;++i){auto &field=value.ready_fields[i];fields.push_back(sputnik_make_str(cx,field.data(),field.size()));}
+    for (size_t i=first;i<end;++i) {
+      const auto begin = i ? value.field_ends[i-1] : 0;
+      fields.push_back(sputnik_make_str(cx, value.text.data()+begin, value.field_ends[i]-begin));
+    }
     rows.push_back(sputnik_make_list(cx,fields.data(),fields.size()));first=end;
   }
   *out=sputnik_make_list(cx,rows.data(),rows.size());
   }
   if(value.profile){value.profile_rows+=row_count;value.profile_fields+=field_count;}
-  value.ready_fields.clear();value.ready_ends.clear();
+  value.release_records();
   if(value.profile)value.marshal_ns+=std::chrono::duration_cast<std::chrono::nanoseconds>(Parser::Clock::now()-start).count();
 });}
 const char *csv_sputnik_language_version(void){return SPUTNIK_VERSION;}

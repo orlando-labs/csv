@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.1 — 2026-12-07
+
+- Store decoded fields in a shared byte buffer with field offsets.
+- Scan simple unquoted fields in spans and preserve partial records between feeds.
+- Reuse ABI string views for batch delivery. Returned rows and fields keep
+  independent lifetimes.
+
 ## 0.1.0 — 2026-12-03
 
 - Eager, streaming, batched and incremental CSV/TSV/DSV readers.

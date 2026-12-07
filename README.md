@@ -8,7 +8,7 @@ Python не требуется для сборки, работы и тестов
 Установка unscoped пакета из публичного реестра:
 
 ```sh
-sputnik pkg install csv --version 0.1.0 --allow-native
+sputnik pkg install csv --version 0.1.1 --allow-native
 ```
 
 Для сборки исходного варианта добавьте `--build-from-source`.
@@ -19,7 +19,7 @@ sputnik pkg install csv --version 0.1.0 --allow-native
 requires:
   sputnik: ">=1.1.3 <2.0.0"
 dependencies:
-  csv: "0.1.0"
+  csv: "0.1.1"
 ```
 
 Подключение checkout при разработке:

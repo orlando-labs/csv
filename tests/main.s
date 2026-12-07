@@ -223,6 +223,13 @@ def main():
   first[1].push!("own empty row")
   check(first[2] == ["c", "d"] and later == [["e", "f"]], "batches and rows own their storage")
   parser.finish!
+  parser = csv.Parser()
+  first = parser.feed!("same,same\nsame,\"long".bytes)
+  middle = parser.feed!("\nline\"\nsame,".bytes)
+  last = parser.feed!("last\n".bytes)
+  parser.finish!
+  parser.close!
+  check(first == [["same", "same"]] and middle == [["same", "long\nline"]] and last == [["same", "last"]], "retained rows across partial fields and completed batches")
   nulls = []
   reader = csv.Reader(MemorySource("a\na\n".bytes), null_values: nulls)
   values = []
